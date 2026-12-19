@@ -1,0 +1,39 @@
+name: Auto version tag
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-tag
+  cancel-in-progress: false
+
+jobs:
+  test-and-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # need full history + tags
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm test
+
+      - name: Compute and push tag
+        run: |
+          next=$(./scripts/next-version.sh)
+          if [ -z "$next" ]; then
+            echo "No new commits since last tag; skipping."
+            exit 0
+          fi
+          echo "Tagging $GITHUB_SHA as $next"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$next" -m "Release $next"
+          git push origin "$next"
