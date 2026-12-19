@@ -1,0 +1,101 @@
+name: Auto PR and merge
+
+# Every push to a branch other than main:
+#   1. runs the tests
+#   2. opens a PR into main (or reuses the open one)
+#   3. merges it once tests pass, unless the head commit's subject line has [wip]
+#   4. tags main with the next version
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm test
+
+  pr-and-merge:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.ref_name }}
+      HEAD_SHA: ${{ github.sha }}
+      HEAD_MSG: ${{ github.event.head_commit.message }}
+    steps:
+      - name: Open or find PR
+        id: pr
+        run: |
+          owner="${REPO%%/*}"
+          ahead=$(gh api "repos/$REPO/compare/main...$HEAD_SHA" --jq .ahead_by)
+          if [ "$ahead" = "0" ]; then
+            echo "Branch has nothing new vs main; no PR needed."
+            exit 0
+          fi
+          num=$(gh api "repos/$REPO/pulls?state=open&base=main&head=$owner:$BRANCH" --jq '.[0].number // empty')
+          if [ -z "$num" ]; then
+            title=$(printf '%s\n' "$HEAD_MSG" | head -n1)
+            title=${title:-$BRANCH}
+            num=$(gh api "repos/$REPO/pulls" -f title="$title" -f head="$BRANCH" -f base=main \
+                    -f body="Opened automatically from \`$BRANCH\`. Merges when tests pass." --jq .number)
+            echo "Opened PR #$num"
+          else
+            echo "Using existing PR #$num"
+          fi
+          echo "number=$num" >> "$GITHUB_OUTPUT"
+
+      - name: Merge
+        id: merge
+        run: |
+          if [ -z "${{ steps.pr.outputs.number }}" ]; then
+            echo "merged=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if printf '%s\n' "$HEAD_MSG" | head -n1 | grep -qi '\[wip\]'; then
+            echo "Head commit is marked [wip]; leaving PR #${{ steps.pr.outputs.number }} open."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # sha guard: refuses to merge if the branch moved after these tests ran.
+          # Merge commit (not squash) keeps each commit's feat:/fix: prefix for versioning.
+          # main's ruleset requires CodeQL results, which land a few minutes after
+          # the push: retry while GitHub says it is still waiting on them (~20 min max).
+          for i in $(seq 1 40); do
+            if out=$(gh api -X PUT "repos/$REPO/pulls/${{ steps.pr.outputs.number }}/merge" \
+                       -f merge_method=merge -f sha="$HEAD_SHA" 2>&1); then
+              echo "$out"
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$out"
+            if ! grep -qi 'waiting for code scanning' <<<"$out"; then
+              exit 1   # real failure: alerts, conflict, branch moved, ...
+            fi
+            echo "Waiting for code scanning (attempt $i/40)..."
+            sleep 30
+          done
+          echo "Timed out waiting for code scanning."
+          exit 1
+
+  tag:
+    needs: pr-and-merge
+    if: needs.pr-and-merge.outputs.merged == 'true'
+    uses: ./.github/workflows/tag.yml
+    permissions:
+      contents: write
