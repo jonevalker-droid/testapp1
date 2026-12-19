@@ -30,6 +30,7 @@ jobs:
   pr-and-merge:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
     env:
@@ -73,9 +74,24 @@ jobs:
           fi
           # sha guard: refuses to merge if the branch moved after these tests ran.
           # Merge commit (not squash) keeps each commit's feat:/fix: prefix for versioning.
-          gh api -X PUT "repos/$REPO/pulls/${{ steps.pr.outputs.number }}/merge" \
-            -f merge_method=merge -f sha="$HEAD_SHA"
-          echo "merged=true" >> "$GITHUB_OUTPUT"
+          # main's ruleset requires CodeQL results, which land a few minutes after
+          # the push: retry while GitHub says it is still waiting on them (~20 min max).
+          for i in $(seq 1 40); do
+            if out=$(gh api -X PUT "repos/$REPO/pulls/${{ steps.pr.outputs.number }}/merge" \
+                       -f merge_method=merge -f sha="$HEAD_SHA" 2>&1); then
+              echo "$out"
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$out"
+            if ! grep -qi 'waiting for code scanning' <<<"$out"; then
+              exit 1   # real failure: alerts, conflict, branch moved, ...
+            fi
+            echo "Waiting for code scanning (attempt $i/40)..."
+            sleep 30
+          done
+          echo "Timed out waiting for code scanning."
+          exit 1
 
   tag:
     needs: pr-and-merge
