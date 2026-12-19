@@ -3,7 +3,7 @@ name: Auto PR and merge
 # Every push to a branch other than main:
 #   1. runs the tests
 #   2. opens a PR into main (or reuses the open one)
-#   3. merges it once tests pass, unless the head commit message has [wip]
+#   3. merges it once tests pass, unless the head commit's subject line has [wip]
 #   4. tags main with the next version
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
           if [ -z "${{ steps.pr.outputs.number }}" ]; then
             echo "merged=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if printf '%s' "$HEAD_MSG" | grep -qi '\[wip\]'; then
+          if printf '%s\n' "$HEAD_MSG" | head -n1 | grep -qi '\[wip\]'; then
             echo "Head commit is marked [wip]; leaving PR #${{ steps.pr.outputs.number }} open."
             echo "merged=false" >> "$GITHUB_OUTPUT"
             exit 0

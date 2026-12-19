@@ -33,7 +33,7 @@ Every push to a branch other than `main` runs `.github/workflows/auto-merge.yml`
 3. merges it (merge commit) once the tests pass;
 4. tags `main` with the next version.
 
-Put `[wip]` in a commit message to keep the PR open instead of merging. Failing
+Put `[wip]` in the subject line of the latest commit to keep the PR open instead of merging. Failing
 tests also leave it open.
 
 **One-time repo setting:** for step 2 to open PRs, turn on *Settings → Actions →
