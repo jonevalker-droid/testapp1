@@ -3,6 +3,9 @@ name: Auto version tag
 on:
   push:
     branches: [main]
+  # Called by auto-merge.yml: merges made with GITHUB_TOKEN don't fire "push",
+  # so that workflow invokes tagging directly after it merges.
+  workflow_call:
 
 permissions:
   contents: write
@@ -17,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main        # tag the tip of main, also when called after a merge
           fetch-depth: 0   # need full history + tags
 
       - uses: actions/setup-node@v4
@@ -32,7 +36,7 @@ jobs:
             echo "No new commits since last tag; skipping."
             exit 0
           fi
-          echo "Tagging $GITHUB_SHA as $next"
+          echo "Tagging $(git rev-parse HEAD) as $next"
           git config user.name "github-actions[bot]"
           git config user.email "41898+github-actions[bot]@users.noreply.github.com"
           git tag -a "$next" -m "Release $next"
